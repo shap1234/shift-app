@@ -615,6 +615,116 @@ document.addEventListener('submit', e => {
 
 render();
 </script>
+  // گزارش ورود و خروج: مدیر همه را می‌بیند، نیرو فقط خودش را
+(() => {
+  const ago = (n, hour, min = 0) => { // n روز قبل
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    d.setHours(hour, min, 0, 0);
+    return d;
+  };
+  const records = [ // ورود و خروج‌های نمونه
+    { user: 'maryam', place: places[1], in: new Date(Date.now() - 72e5) },
+    { user: 'ali', place: places[0], in: ago(1, 6, 55), out: ago(1, 19, 5) },
+    { user: 'hossein', place: places[2], in: ago(2, 19, 2), out: ago(1, 7, 10) },
+    { user: 'maryam', place: places[1], in: ago(3, 7, 50), out: ago(2, 8, 5) },
+    { user: 'ali', place: places[2], in: ago(4, 7), out: ago(4, 19) },
+    { user: 'hossein', place: places[0], in: ago(12, 7), out: ago(12, 15, 30) },
+  ];
+  const chosen = { user: '', place: '', from: 29, to: 0 };
+
+  const date = d => d.toLocaleDateString('fa-IR');
+  const time = d => d.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+  const hours = r => r.out ? (r.out - r.in) / 36e5 : 0;
+  const total = list => {
+    const m = Math.round(list.reduce((sum, r) => sum + hours(r), 0) * 60);
+    return fa(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`);
+  };
+  const rows = () => {
+    const user = !users[me].admin ? me : users[chosen.user] ? chosen.user : '';
+    const place = places.includes(chosen.place) ? chosen.place : '';
+    return records.filter(r => {
+      const n = Math.round((ago(0, 12) - new Date(r.in).setHours(12, 0, 0, 0)) / 864e5);
+      return users[r.user] && (!user || r.user === user) && (!place || r.place === place)
+        && n >= Math.min(chosen.from, chosen.to) && n <= Math.max(chosen.from, chosen.to);
+    }).sort((a, b) => b.in - a.in);
+  };
+  const heads = ['نیرو', 'تاریخ', 'مکان', 'ورود', 'خروج', 'مدت'];
+  const cells = r => [users[r.user].name, date(r.in), r.place, time(r.in),
+    !r.out ? 'حاضر' : date(r.out) === date(r.in) ? time(r.out) : `${time(r.out)} (${date(r.out)})`,
+    r.out ? total([r]) : '-'];
+
+  // صفحه گزارش
+  const view = () => {
+    const admin = users[me].admin, list = rows();
+    const dates = [...Array(60)].map((_, i) => [i, ago(i, 12)
+      .toLocaleDateString('fa-IR', { weekday: 'long', day: 'numeric', month: 'long' })]);
+    const select = (key, label, items) => `<label>${label}<select data-report="${key}">${items.map(([v, text]) =>
+      `<option value="${v}" ${v == chosen[key] ? 'selected' : ''}>${text}</option>`).join('')}</select></label>`;
+    const perWorker = workers().map(u => {
+      const own = list.filter(r => r.user === u);
+      return own.length ? `<div class="item"><b>${users[u].name}</b><small>${fa(own.length)} ورود | ${total(own)} ساعت</small></div>` : '';
+    }).join('');
+    const table = list.length ? `<div style="overflow-x:auto"><table>
+      <tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr>
+      ${list.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}
+      </table></div>` : '';
+    return '<div class="noprint">' + card('🔎 انتخاب گزارش',
+        (admin ? select('user', 'نیرو', [['', 'همه نیروها'], ...workers().map(u => [u, users[u].name])]) : '')
+        + select('place', 'مکان', [['', 'همه مکان‌ها'], ...places.map(p => [p, p])])
+        + `<div class="row">${select('from', 'از تاریخ', dates)}${select('to', 'تا تاریخ', dates)}</div>`)
+      + `</div><div class="stats"><div><b>${fa(list.length)}</b>تعداد ورود</div><div><b>${total(list)}</b>جمع ساعت</div></div>`
+      + (admin ? card('👥 جمع هر نیرو', perWorker) : '')
+      + card(admin ? '📋 ورود و خروج نیروها' : '📋 گزارش من', table)
+      + `<div class="noprint">${btn('reportExcel', '', '⬇️ دانلود اکسل', 'green')}${btn('reportPrint', '', '🖨 چاپ / PDF')}</div>`;
+  };
+
+  // اضافه کردن دکمه گزارش به منو
+  const oldRender = render;
+  render = () => {
+    const wanted = tab;
+    oldRender();
+    if (!me) return;
+    const nav = $('nav');
+    if (!nav.querySelector('[data-tab="report"]'))
+      nav.lastElementChild.insertAdjacentHTML('beforebegin', '<button data-tab="report">📊<br>گزارش</button>');
+    if (wanted !== 'report') return;
+    tab = 'report';
+    nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'report'));
+    $('main').innerHTML = view();
+  };
+
+  // ثبت ساعت و مکان هنگام اعلام حضور و خروج
+  const oldAttend = actions.attend;
+  actions.attend = () => {
+    const open = records.find(r => r.user === me && !r.out);
+    if (open) open.out = new Date();
+    else records.push({ user: me, in: new Date(),
+      place: shifts.find(s => s.user === me && s.now)?.place || 'بدون شیفت' });
+    oldAttend();
+  };
+
+  document.addEventListener('change', e => {
+    const key = e.target.dataset.report;
+    if (key) { chosen[key] = e.target.value; render(); }
+  });
+  actions.reportPrint = () => window.print();
+  actions.reportExcel = () => {
+    const lines = [[...heads, 'ساعت (عدد)'], ...rows().map(r => [...cells(r), hours(r).toFixed(2)])];
+    const csv = '\ufeff' + lines.map(l => l.map(c => `"${c}"`).join(',')).join('\r\n');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    link.download = 'report.csv';
+    link.click();
+  };
+
+  // ظاهر جدول و چاپ
+  document.head.insertAdjacentHTML('beforeend', `<style>
+    table{width:100%;border-collapse:collapse;font-size:12px;text-align:center}
+    th,td{padding:8px 3px;border-bottom:1px solid #bae6fd}
+    .row label{flex:1;min-width:0}
+    @media print{header,nav,.noprint,body::before{display:none}body{padding:0;min-height:0}}
+  </style>
 </body>
 </html>
     
