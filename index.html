@@ -322,6 +322,35 @@ render();
   });
 })();
 </script>
+  <style>
+#toolsBtn{width:auto;margin:0;padding:8px 14px;background:#fff;color:#0369a1;font-weight:bold}
+#toolsMenu{display:none;position:absolute;top:100%;left:8px;width:220px;margin-top:6px;padding:8px;gap:8px;grid-template-columns:1fr 1fr;background:#fff;border-radius:16px;box-shadow:0 8px 24px #0c4a6e55}
+#toolsMenu.open{display:grid}
+#toolsMenu button{margin:0;background:#f0f9ff;color:#0369a1;font-size:14px}
+#toolsMenu button.on{background:#bae6fd;font-weight:bold}
+</style>
+<script>
+(() => { // منوی ابزار
+  document.querySelector('header').insertAdjacentHTML('beforeend',
+    '<button type="button" id="toolsBtn">🧰 ابزار</button><div id="toolsMenu"></div>');
+  const menu = $('toolsMenu');
+
+  // انتقال دکمه‌ها از پایین صفحه به منوی ابزار
+  const oldRender = render;
+  render = () => {
+    oldRender();
+    menu.classList.remove('open');
+    menu.replaceChildren(...['report', 'design', 'staff', 'account']
+      .map(name => $('nav').querySelector(`[data-tab="${name}"]`))
+      .filter(Boolean));
+  };
+
+  document.addEventListener('click', e => {
+    if (e.target.closest('#toolsBtn')) menu.classList.toggle('open');
+    else menu.classList.remove('open');
+  });
+})();
+</script>
 </body>
 </html>
     
