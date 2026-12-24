@@ -351,6 +351,411 @@ render();
   });
 })();
     </script>
+  <script>
+window.S = {
+  KEY: 'sb_publishable_LI-futygXVhY3PReWdFn0w_dU-7E_UZ',
+  url: localStorage.getItem('S_url') || '',
+  me: '', tab: '', dirty: false, punches: [], fUser: '',
+  d: {
+    users: { admin: { name: 'مدیر', pass: 'shift1234', admin: true, off: false } },
+    types: [{ name: 'روزکار', start: '07:00', end: '19:00' }],
+    places: ['مکان اصلی'], shifts: []
+  }
+};
+S.en = s => String(s || '').trim()
+  .replace(/[۰-۹]/g, d => d.charCodeAt(0) - 1776)
+  .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 1632);
+S.fa = n => Number(n || 0).toLocaleString('fa-IR');
+S.h = s => String(s ?? '').replace(/[&<>"']/g, c => '&#'
+  + c.charCodeAt(0) + ';');
+S.mins = t => Number(String(t).slice(0, 2)) * 60 + Number(String(t).slice(3, 5));
+S.dur = t => (S.mins(t.end) - S.mins(t.start) + 1440) % 1440 || 1440;
+S.hm = d => new Date(d).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+S.day = d => new Date(d).toLocaleDateString('fa-IR', { weekday: 'long', day: 'numeric', month: 'long' });
+S.date = d => new Date(d).toLocaleDateString('fa-IR');
+S.isNow = s => Date.now() >= new Date(s.starts) && Date.now() < new Date(s.ends);
+S.span = ms => {
+  const m = Math.max(0, Math.round(ms / 60000));
+  return S.fa(Math.floor(m / 60)) + ':' + S.fa(String(m % 60).padStart(2, '0'));
+};
+
+S.ready = new Promise((ok, bad) => {
+  const boot = () => {
+    try {
+      const text = [...document.scripts].map(x => x.textContent || '').join('\n');
+      const urls = text.match(/https:\/\/[a-z0-9-]+\.supabase\.co/gi) || [];
+      if (!S.url) S.url = urls.find(u => !/xxxx/i.test(u)) || '';
+      if (!S.url) S.url = (prompt('آدرس پروژه Supabase را بنویسید؛ مثل https://کد-پروژه.supabase.co') || '')
+        .trim().replace(/\/$/, '');
+      if (!S.url) throw new Error('آدرس پروژه وارد نشد.');
+      localStorage.setItem('S_url', S.url);
+      S.db = window.supabase.createClient(S.url, S.KEY, {
+        auth: { persistSession: false, autoRefreshToken: false }
+      });
+      ok();
+    } catch (e) { bad(e); }
+  };
+  if (window.supabase) return boot();
+  const sc = document.createElement('script');
+  sc.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+  sc.onload = boot;
+  sc.onerror = () => bad(new Error('کتابخانه Supabase بارگذاری نشد.'));
+  document.head.appendChild(sc);
+});
+
+S.api = async q => {
+  const r = await q;
+  if (r.error) throw new Error(r.error.message);
+  return r.data;
+};
+S.load = async () => {
+  const rows = await S.api(S.db.from('app_store').select('data').eq('id', 1).maybeSingle());
+  const x = rows && rows.data;
+  if (x && x.users) {
+    S.d = {
+      users: x.users,
+      types: Array.isArray(x.types) ? x.types : [],
+      places: Array.isArray(x.places) ? x.places : [],
+      shifts: Array.isArray(x.shifts) ? x.shifts : []
+    };
+  }
+  if (!S.d.users.admin) S.d.users.admin =
+    { name: 'مدیر', pass: 'shift1234', admin: true, off: false };
+  S.dirty = false;
+};
+S.save = async () => {
+  await S.api(S.db.from('app_store').upsert({ id: 1, data: S.d }));
+  S.dirty = false;
+};
+S.loadP = async () => {
+  S.punches = await S.api(S.db.from('app_punches').select('*')
+    .order('check_in', { ascending: false }).limit(500)) || [];
+};
+  </script>
+  <script>
+document.head.insertAdjacentHTML('beforeend', `<style>
+#S_app{position:fixed;inset:0;z-index:99999;overflow-y:auto;padding-bottom:85px;
+ background:linear-gradient(#0284c7,#7dd3fc 48%,#e0f2fe);font-family:Tahoma,sans-serif;color:#0c4a6e}
+#S_app *{box-sizing:border-box}
+#S_app header{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;
+ padding:15px;background:#0284c7;color:#fff}
+#S_app main{max-width:520px;margin:auto;padding:12px}
+#S_app .card{background:#ffffffed;border-radius:18px;padding:15px;margin-bottom:12px;
+ box-shadow:0 4px 14px #07598533}
+#S_app input,#S_app select,#S_app button{font:inherit;width:100%;padding:11px;
+ margin:5px 0;border:1px solid #bae6fd;border-radius:11px}
+#S_app button{border:0;background:#0284c7;color:#fff}
+#S_app .red{background:#dc2626}#S_app .green{background:#16a34a}
+#S_app .row{display:flex;gap:6px}#S_app .row>*{flex:1;min-width:0}
+#S_app .item{border-top:1px solid #bae6fd;padding:10px 0}
+#S_app small{display:block;color:#475569;line-height:2}
+#S_app label{display:block;font-size:13px}
+#S_app nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;padding:5px;
+ z-index:3;box-shadow:0 -2px 10px #07598533}
+#S_app nav button{background:none;color:#075985;margin:0}
+#S_app nav button.on{background:#bae6fd}
+#S_app .logo{text-align:center;color:#fff;font-size:45px;padding:25px;text-shadow:0 2px 8px #075985}
+#S_app summary{cursor:pointer;font-weight:bold}
+@media print{#S_app nav,.S_no{display:none!important}#S_app{position:static;padding:0;background:#fff}}
+</style>`);
+
+document.body.insertAdjacentHTML('beforeend', `
+<div id="S_app">
+ <header><b>☁️ شیفت</b><span id="S_who"></span></header>
+ <main id="S_main"></main>
+ <nav id="S_nav"></nav>
+</div>`);
+
+S.card = (t, b = '') => `<section class="card"><h3>${t}</h3>${b || '<small>موردی نیست</small>'}</section>`;
+S.btn = (a, i, t, c = '') =>
+  `<button type="button" class="${c}" data-s-act="${a}" data-s-id="${i ?? ''}">${t}</button>`;
+S.saveBar = () => `<div class="S_no" style="margin-bottom:12px">
+ <button type="button" class="${S.dirty ? '' : 'green'}" style="font-size:17px;padding:16px;
+ background:${S.dirty ? '#ea580c' : '#16a34a'}" data-s-act="save">
+ ${S.dirty ? '⚠️ تغییرات ذخیره نشده — برای ذخیره آنلاین بزنید' : '☁️ ذخیره آنلاین تغییرات'}
+ </button></div>`;
+S.sItem = (s, more = '') => `<div class="item">
+ <b>${S.h(S.d.users[s.user]?.name || s.user)}</b> — ${S.h(s.type.name)}
+ <small>📅 ${S.h(s.day)} | 📍 ${S.h(s.place)}<br>
+ ⏰ ورود ${S.fa(s.type.start.replace(':', '')) === '' ? '' : ''}${s.type.start} تا خروج ${s.type.end}</small>${more}</div>`;
+  </script>
+  <script>
+S.views = {};
+
+S.views.now = () => {
+  const current = S.d.shifts.filter(S.isNow);
+  const open = S.punches.filter(r => !r.check_out);
+  return `<div class="card S_no"><div class="row" style="text-align:center">
+   <div><b>${S.fa(current.length)}</b><small>سر شیفت</small></div>
+   <div><b>${S.fa(open.length)}</b><small>حاضر</small></div></div></div>`
+   + S.card('✋ ورود و خروج نیروها', S.punches.slice(0, 50).map(r => `<div class="item">
+     <b>${S.h(S.d.users[r.uname]?.name || r.name)}</b>
+     ${!r.check_out ? '<small>🟢 حاضر</small>' : ''}
+     <small>📍 ${S.h(r.place || '-')}<br>ورود: ${S.date(r.check_in)} ساعت ${S.hm(r.check_in)}
+     ${r.check_out ? '<br>خروج: ساعت ' + S.hm(r.check_out) +
+       ' | مدت: ' + S.span(new Date(r.check_out) - new Date(r.check_in)) : ''}</small></div>`).join(''))
+   + S.card('🕒 بر اساس شیفت‌ها، الان سر شیفت', current.map(S.sItem).join(''));
+};
+
+S.views.plan = () => {
+  const ws = Object.keys(S.d.users).filter(u => !S.d.users[u].admin && !S.d.users[u].off);
+  const opts = (list, text) => list.map(x =>
+    `<option value="${x.v}">${S.h(x.t)}</option>`).join('');
+  const days = Array.from({ length: 30 }, (_, i) => {
+    const d = new Date(); d.setDate(d.getDate() + i);
+    return { v: i, t: S.day(d) };
+  });
+  return S.saveBar() + S.card('➕ ثبت شیفت برای نیرو', `<form data-s-form="shift">
+   <label>نیرو<select name="user">${opts(ws.map(u => ({ v: u, t: S.d.users[u].name })))}</select></label>
+   <label>شیفت<select name="type">${opts(S.d.types.map((t, i) =>
+     ({ v: i, t: t.name + ' — ' + t.start + ' تا ' + t.end })))}</select></label>
+   <label>مکان<select name="place">${opts(S.d.places.map((p, i) => ({ v: i, t: p })))}</select></label>
+   <label>تاریخ<select name="day">${opts(days)}</select></label>
+   <button>اضافه کردن به لیست</button></form>`)
+   + S.card('📅 شیفت‌های ثبت‌شده', S.d.shifts.map((s, i) =>
+     S.sItem(s, `<div class="S_no">${S.btn('removeShift', i, 'حذف', 'red')}</div>`)).join(''));
+};
+
+S.views.design = () => S.saveBar()
+ + S.card('⏰ طراحی شیفت و ساعت', `<form data-s-form="type">
+   <input name="name" placeholder="نام شیفت" required>
+   <label>ساعت ورود<input name="start" type="time" value="07:00" required></label>
+   <label>ساعت خروج<input name="end" type="time" value="19:00" required></label>
+   <small>برای شیفت ۲۴ ساعته، ساعت ورود و خروج را یکی بگذارید.</small>
+   <button>اضافه کردن به لیست</button></form>`
+   + S.d.types.map((t, i) => `<div class="item"><b>${S.h(t.name)}</b>
+     <small>ورود ${t.start} تا خروج ${t.end}</small>
+     <div class="S_no">${S.btn('removeType', i, 'حذف', 'red')}</div></div>`).join(''))
+ + S.card('📍 مکان شیفت', `<form data-s-form="place">
+   <input name="name" placeholder="نام مکان" required>
+   <button>اضافه کردن به لیست</button></form>`
+   + S.d.places.map((p, i) => `<div class="item">📍 ${S.h(p)}
+     <div class="S_no">${S.btn('removePlace', i, 'حذف', 'red')}</div></div>`).join(''));
+  </script>
+  <script>
+S.views.staff = () => {
+  const ws = Object.keys(S.d.users).filter(u => !S.d.users[u].admin);
+  return S.saveBar() + S.card('➕ ساخت نیرو داخل همین برنامه', `<form data-s-form="staff">
+    <input name="name" placeholder="نام و نام خانوادگی" required>
+    <input name="user" placeholder="نام کاربری انگلیسی؛ مثلاً ali12" required>
+    <input name="pass" placeholder="رمز؛ حداقل ۴ کاراکتر" required>
+    <button>اضافه کردن به لیست</button></form>`)
+    + S.card('👥 نیروهای من', ws.map(u => `<div class="item">
+      <b>${S.h(S.d.users[u].name)}</b> ${S.d.users[u].off ? '(غیرفعال)' : ''}
+      <small>نام کاربری: ${S.h(u)} | رمز: ${S.h(S.d.users[u].pass)}</small>
+      <div class="row S_no">${S.btn('password', u, 'تغییر رمز')}
+      ${S.btn('toggle', u, S.d.users[u].off ? 'فعال' : 'غیرفعال')}
+      ${S.btn('removeUser', u, 'حذف', 'red')}</div></div>`).join(''));
+};
+
+S.views.report = () => {
+  const admin = !!S.d.users[S.me]?.admin;
+  const list = S.punches.filter(r => admin
+    ? (!S.fUser || r.uname === S.fUser) : r.uname === S.me);
+  const total = list.reduce((s, r) =>
+    s + (r.check_out ? new Date(r.check_out) - new Date(r.check_in) : 0), 0);
+  return S.card('📊 ' + (admin ? 'گزارش نیروها' : 'گزارش من'),
+    (admin ? `<label class="S_no">انتخاب نیرو<select id="S_filter">
+      <option value="">همه نیروها</option>
+      ${Object.keys(S.d.users).filter(u => !S.d.users[u].admin).map(u =>
+        `<option value="${u}" ${u === S.fUser ? 'selected' : ''}>${S.h(S.d.users[u].name)}</option>`).join('')}
+      </select></label>` : '')
+    + `<p>جمع مدت ورود و خروج‌های ثبت‌شده: <b>${S.span(total)} ساعت</b></p>`
+    + (list.map(r => `<div class="item"><b>${S.h(S.d.users[r.uname]?.name || r.name)}</b>
+      📍 ${S.h(r.place || '-')}
+      <small>ورود: ${S.date(r.check_in)} ساعت ${S.hm(r.check_in)}
+      ${r.check_out ? '<br>خروج: ساعت ' + S.hm(r.check_out) + '<br>مدت: '
+        + S.span(new Date(r.check_out) - new Date(r.check_in)) : '<br>🟢 هنوز خارج نشده'}</small></div>`).join('')
+      || '<small>هنوز ورود یا خروجی ثبت نشده است.</small>')
+    + `<div class="S_no"><button type="button" data-s-act="print">🖨 چاپ / PDF</button></div>`);
+};
+
+S.views.home = () => {
+  const mine = S.d.shifts.filter(s => s.user === S.me);
+  const cur = mine.find(S.isNow);
+  const open = S.punches.find(r => r.uname === S.me && !r.check_out);
+  return S.card('وضعیت من',
+    (cur ? `<p>🟢 شیفت فعلی: <b>${S.h(cur.type.name)}</b> 📍 ${S.h(cur.place)}</p>`
+      : '<p>⚪ الان شیفت تعریف‌شده ندارید.</p>')
+    + (open ? `<p>✅ حضور شما از ساعت ${S.hm(open.check_in)} ثبت شده</p>
+      ${S.btn('attend', '', '🚪 اعلام خروج', 'red')}`
+      : S.btn('attend', '', '✋ اعلام حضور', 'green')))
+    + S.card('📅 شیفت‌های من', mine.map(S.sItem).join(''));
+};
+
+S.views.account = () =>
+  S.card('🔑 تغییر رمز من', `<form data-s-form="myPass">
+    <input name="pass" placeholder="رمز جدید؛ حداقل ۴ کاراکتر" required>
+    <button>ذخیره آنلاین رمز</button></form>`)
+  + S.btn('logout', '', 'خروج از حساب', 'red');
+  </script>
+  <script>
+S.draw = () => {
+  const main = document.getElementById('S_main'), nav = document.getElementById('S_nav');
+  document.getElementById('S_who').textContent = '';
+  if (!S.me || !S.d.users[S.me]) {
+    S.me = ''; nav.innerHTML = '';
+    main.innerHTML = '<div class="logo">☁️<br>شیفت</div>' + S.card('ورود',
+      `<form data-s-form="login">
+       <input name="user" placeholder="نام کاربری" required>
+       <input name="pass" type="password" placeholder="رمز عبور" required>
+       <button>ورود</button></form>`);
+    return;
+  }
+  const admin = !!S.d.users[S.me].admin;
+  const bottom = admin
+    ? { now: '🏠<br>الان', plan: '📅<br>برنامه' }
+    : { home: '🏠<br>شیفت من' };
+  const tools = admin
+    ? { report: '📊 گزارش', design: '🛠 طراحی', staff: '👥 نیروها', account: '⚙️ حساب' }
+    : { report: '📊 گزارش', account: '⚙️ حساب' };
+  const all = [...Object.keys(bottom), ...Object.keys(tools)];
+  if (!all.includes(S.tab)) S.tab = all[0];
+  document.getElementById('S_who').textContent = S.d.users[S.me].name;
+  main.innerHTML = `<div class="card"><details ${tools[S.tab] ? 'open' : ''}>
+    <summary>🧰 منوی ابزار</summary><div class="row" style="flex-wrap:wrap;margin-top:8px">
+    ${Object.entries(tools).map(([k, t]) =>
+      `<button type="button" style="width:auto" data-s-tab="${k}">${t}</button>`).join('')}
+    </div></details></div>` + S.views[S.tab]();
+  nav.innerHTML = Object.entries(bottom).map(([k, t]) =>
+    `<button type="button" data-s-tab="${k}" class="${S.tab === k ? 'on' : ''}">${t}</button>`).join('');
+};
+
+S.forms = {
+  async login(v) {
+    await S.load(); await S.loadP();
+    const id = S.en(v.user).toLowerCase(), u = S.d.users[id];
+    if (!u || u.off || u.pass !== S.en(v.pass)) {
+      alert('نام کاربری یا رمز اشتباه است'); return;
+    }
+    S.me = id; S.tab = ''; localStorage.setItem('S_me', id);
+  },
+  staff(v) {
+    const id = S.en(v.user).toLowerCase(), pass = S.en(v.pass);
+    if (!/^[a-z0-9_]{2,25}$/.test(id)) throw new Error('نام کاربری فقط حروف انگلیسی و عدد باشد، مثل ali12');
+    if (S.d.users[id]) throw new Error('این نام کاربری قبلاً ساخته شده');
+    if (pass.length < 4) throw new Error('رمز حداقل ۴ کاراکتر باشد');
+    S.d.users[id] = { name: v.name.trim(), pass, off: false };
+    S.dirty = true;
+  },
+  type(v) { S.d.types.push({ name: v.name.trim(), start: v.start, end: v.end }); S.dirty = true; },
+  place(v) { S.d.places.push(v.name.trim()); S.dirty = true; },
+  shift(v) {
+    const t = S.d.types[Number(v.type)], place = S.d.places[Number(v.place)];
+    if (!S.d.users[v.user] || !t || place === undefined)
+      throw new Error('اول نیرو و در بخش طراحی، شیفت و مکان بسازید.');
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() + Number(v.day || 0));
+    d.setMinutes(S.mins(t.start));
+    S.d.shifts.push({
+      user: v.user, place, day: S.day(d),
+      type: { name: t.name, start: t.start, end: t.end },
+      starts: d.toISOString(), ends: new Date(d.getTime() + S.dur(t) * 60000).toISOString()
+    });
+    S.d.shifts.sort((a, b) => String(a.starts).localeCompare(String(b.starts)));
+    S.dirty = true;
+  },
+  async myPass(v) {
+    const p = S.en(v.pass);
+    if (p.length < 4) throw new Error('رمز حداقل ۴ کاراکتر باشد');
+    S.d.users[S.me].pass = p;
+    await S.save(); alert('رمز جدید آنلاین ذخیره شد ✅');
+  }
+};
+                                             </script>
+ <script>
+S.actions = {
+  async save() { await S.save(); alert('✅ همه تغییرات در اینترنت ذخیره شد'); },
+  print() { window.print(); },
+  removeType(i) { if (confirm('حذف شود؟')) { S.d.types.splice(Number(i), 1); S.dirty = true; } },
+  removePlace(i) { if (confirm('حذف شود؟')) { S.d.places.splice(Number(i), 1); S.dirty = true; } },
+  removeShift(i) { if (confirm('حذف شود؟')) { S.d.shifts.splice(Number(i), 1); S.dirty = true; } },
+  removeUser(u) {
+    if (!confirm('این نیرو از لیست حذف شود؟')) return;
+    delete S.d.users[u];
+    S.d.shifts = S.d.shifts.filter(s => s.user !== u);
+    S.dirty = true;
+  },
+  toggle(u) { S.d.users[u].off = !S.d.users[u].off; S.dirty = true; },
+  async password(u) {
+    const p = S.en(prompt('رمز جدید برای ' + S.d.users[u].name) || '');
+    if (!p) return;
+    if (p.length < 4) return alert('رمز حداقل ۴ کاراکتر باشد');
+    S.d.users[u].pass = p;
+    await S.save(); alert('رمز آنلاین ذخیره شد ✅');
+  },
+  async attend() {
+    await S.loadP();
+    const open = S.punches.find(r => r.uname === S.me && !r.check_out);
+    if (open) {
+      await S.api(S.db.from('app_punches')
+        .update({ check_out: new Date().toISOString() }).eq('id', open.id));
+    } else {
+      const mine = S.d.shifts.filter(s => s.user === S.me);
+      const sh = mine.find(S.isNow) || mine[0];
+      await S.api(S.db.from('app_punches').insert({
+        uname: S.me, name: S.d.users[S.me].name,
+        place: sh ? sh.place : 'بدون شیفت'
+      }));
+    }
+    await S.loadP();
+    alert(open ? 'خروج شما ثبت شد ✅' : 'حضور شما ثبت شد ✅');
+  },
+  logout() {
+    if (S.dirty && !confirm('تغییرات ذخیره‌نشده وجود دارد. بدون ذخیره خارج شوید؟')) return;
+    S.me = ''; S.dirty = false; localStorage.removeItem('S_me');
+  }
+};
+
+window.addEventListener('click', e => {
+  const a = e.target.closest?.('[data-s-act]');
+  if (a) {
+    e.preventDefault(); e.stopPropagation();
+    Promise.resolve(S.actions[a.dataset.sAct]?.(a.dataset.sId))
+      .then(S.draw).catch(err => alert('انجام نشد: ' + err.message));
+    return;
+  }
+  const t = e.target.closest?.('[data-s-tab]');
+  if (t) {
+    e.preventDefault(); e.stopPropagation();
+    S.tab = t.dataset.sTab; S.draw();
+    if (['now', 'home', 'report'].includes(S.tab))
+      S.loadP().then(S.draw).catch(() => {});
+  }
+}, true);
+
+window.addEventListener('change', e => {
+  if (e.target.id === 'S_filter') { S.fUser = e.target.value; S.draw(); }
+}, true);
+
+window.addEventListener('submit', e => {
+  const f = e.target.closest?.('form[data-s-form]');
+  if (!f) return;
+  e.preventDefault(); e.stopPropagation();
+  const v = Object.fromEntries(new FormData(f));
+  Promise.resolve(S.forms[f.dataset.sForm](v))
+    .then(S.draw).catch(err => alert('انجام نشد: ' + err.message));
+}, true);
+
+document.getElementById('S_main').innerHTML = S.card('شیفت', '<small>در حال اتصال…</small>');
+S.ready.then(async () => {
+  await S.load(); await S.loadP();
+  const old = localStorage.getItem('S_me');
+  if (old && S.d.users[old] && !S.d.users[old].off) S.me = old;
+  S.draw();
+  setInterval(async () => {
+    if (!S.me) return;
+    try {
+      if (!S.d.users[S.me]?.admin) await S.load();
+      await S.loadP();
+      if (['now', 'home', 'report'].includes(S.tab)) S.draw();
+    } catch (e) {}
+  }, 15000);
+}).catch(e => {
+  document.getElementById('S_main').innerHTML =
+    S.card('خطا در اتصال', `<p>${S.h(e.message)}</p><small>اگر پیام جدول یا app_store را دیدید، SQL قدم ۱ هنوز اجرا نشده است.</small>`);
+});
+ </script> 
 </body>
 </html>
     
