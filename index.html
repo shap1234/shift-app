@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0284c7">
+<meta name="mobile-web-app-capable" content="yes">
+<title>شیفت</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding-bottom:90px;font-family:Tahoma,sans-serif;color:#0c4a6e}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:
+  url("sky.jpg") center/cover,
+  url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='600' height='1100'><filter id='c'><feTurbulence type='fractalNoise' baseFrequency='.004 .008' numOctaves='5' seed='5'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 3 0 0 0 -1.35'/></filter><rect width='600' height='1100' filter='url(%23c)'/></svg>") center/cover,
+  linear-gradient(#0369a1,#38bdf8 45%,#bae6fd)}
+header{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:14px 16px;background:#0284c7e6;color:#fff;box-shadow:0 2px 10px #0c4a6e55}
+header b{font-size:22px}
+.login header,.login nav{display:none}
+main{max-width:480px;margin:auto;padding:14px 12px}
+.logo{text-align:center;color:#fff;font-size:70px;padding:5vh 0 16px;text-shadow:0 2px 12px #075985}
+.logo b,.logo span{display:block}
+.logo b{font-size:46px}
+.logo span{font-size:16px}
+.card,.stats div{background:#ffffffeb;border-radius:20px;box-shadow:0 6px 20px #0c4a6e33}
+.card{padding:16px;margin-bottom:14px}
+h3{margin:0 0 10px;font-size:17px}
+label{display:block;font-size:13px}
+input,select,button{font:inherit;width:100%;padding:12px;margin:5px 0;border:1px solid #bae6fd;border-radius:12px;background:#fff;color:inherit}
+button{border:0;background:#0284c7;color:#fff}
+.green{background:#16a34a}
+.red{background:#dc2626}
+.big{font-size:21px;padding:22px;border-radius:18px}
+.row{display:flex;gap:6px}
+.item{border-top:1px solid #bae6fd;padding:10px 0}
+.item button{padding:8px;font-size:13px}
+small{display:block;color:#475569;line-height:2}
+.stats{display:flex;gap:8px;margin-bottom:14px}
+.stats div{flex:1;padding:10px;text-align:center;font-size:13px}
+.stats b{display:block;font-size:28px;color:#0284c7}
+.tag{display:inline-block;padding:3px 12px;border-radius:20px;font-size:12px;background:#fef3c7;color:#92400e}
+.tag.ok{background:#dcfce7;color:#166534}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;padding:4px;background:#fff;box-shadow:0 -3px 14px #0c4a6e33}
+nav button{margin:0;padding:8px 0;background:none;color:#64748b;font-size:12px}
+nav button.on{background:#e0f2fe;color:#0369a1;font-weight:bold}
+#toast{display:none;position:fixed;z-index:3;bottom:90px;left:20px;right:20px;max-width:440px;margin:auto;padding:12px;border-radius:12px;background:#0c4a6e;color:#fff;text-align:center}
+</style>
+</head>
+<body>
+<header><b>☁️ شیفت</b><span id="who"></span></header>
+<main id="main"></main>
+<nav id="nav"></nav>
+<div id="toast"></div>
+
+<script>
+// ===== اطلاعات نمونه =====
+const users = {
+  admin:   { name: 'مدیر', pass: 'shift1234', admin: true },
+  ali:     { name: 'علی رضایی', pass: 'shift1234' },
+  maryam:  { name: 'مریم احمدی', pass: 'shift1234' },
+  hossein: { name: 'حسین کریمی', pass: 'shift1234' },
+};
+const types = [
+  { name: 'روزکار', start: '07:00', end: '19:00' },
+  { name: 'شب‌کار', start: '19:00', end: '07:00' },
+  { name: 'شبانه‌روزی', start: '08:00', end: '08:00' },
+];
+const places = ['درب ورودی', 'انبار مرکزی', 'ساختمان اداری'];
+const days = [...Array(14)].map((_, i) => new Date(Date.now() + i * 864e5)
+  .toLocaleDateString('fa-IR', { weekday: 'long', day: 'numeric', month: 'long' }));
+let shifts = [
+  { user: 'ali', type: types[0], place: places[0], day: days[0], now: true },
+  { user: 'maryam', type: types[2], place: places[1], day: days[0], now: true },
+  { user: 'hossein', type: types[1], place: places[2], day: days[1] },
+  { user: 'ali', type: types[1], place: places[0], day: days[3] },
+];
+let requests = [{ user: 'hossein', text: 'شیفت فردا را نمی‌توانم بیایم.' }];
+const present = new Set(['maryam']);
+let me = null, tab = '', timer;
+
+// ===== ابزارهای کمکی =====
+const $ = id => document.getElementById(id);
+const fa = x => String(x).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
+const en = s => s.trim().replace(/[۰-۹٠-٩]/g, d => d.charCodeAt(0) & 15);
+const mins = t => t.split(':')[0] * 60 + Number(t.split(':')[1]);
+const range = t => {
+  const m = (mins(t.end) - mins(t.start) + 1440) % 1440 || 1440;
+  return `ورود ${fa(t.start)} ← خروج ${fa(t.end)} (${fa(Math.round(m / 6) / 10)} ساعت)`;
+};
+const card = (title, body) => `<section class="card"><h3>${title}</h3>${body || '<small>موردی نیست</small>'}</section>`;
+const btn = (act, id, text, cls = '') => `<button type="button" class="${cls}" data-act="${act}" data-id="${id}">${text}</button>`;
+const options = list => list.map((x, i) => `<option value="${i}">${x}</option>`).join('');
+const workers = () => Object.keys(users).filter(u => !users[u].admin);
+const shiftItem = (s, more = '') => `<div class="item"><b>${users[s.user].name}</b> - ${s.type.name}
+  <small>📅 ${s.day} | 📍 ${s.place}<br>⏰ ${range(s.type)}</small>${more}</div>`;
+
+// ===== صفحه‌ها =====
+const views = {
+  now() {
+    const current = shifts.filter(s => s.now);
+    return `<div class="stats">
+        <div><b>${fa(current.length)}</b>سر شیفت</div>
+        <div><b>${fa(present.size)}</b>اعلام حضور</div>
+        <div><b>${fa(requests.length)}</b>درخواست</div></div>`
+      + card('🔔 درخواست تغییر شیفت', requests.map((r, i) => `<div class="item"><b>${users[r.user].name}</b><small>${r.text}</small>
+          <div class="row">${btn('approve', i, 'تأیید', 'green')}${btn('reject', i, 'رد', 'red')}</div></div>`).join(''))
+      + card('🕒 الان سر شیفت', current.map(s => shiftItem(s, present.has(s.user)
+          ? '<span class="tag ok">✅ حاضر</span>' : '<span class="tag">⏳ هنوز اعلام نکرده</span>')).join(''));
+  },
+  plan: () => card('➕ ثبت شیفت', `<form data-form="shift">
+      <label>نیرو<select name="user" required>${workers().map(u => `<option value="${u}">${users[u].name}</option>`).join('')}</select></label>
+      <label>شیفت<select name="type" required>${options(types.map(t => t.name))}</select></label>
+      <label>مکان<select name="place" required>${options(places)}</select></label>
+      <label>تاریخ<select name="day">${options(days)}</select></label>
+      <button>ثبت شیفت</button></form>`)
+    + card('📅 برنامه شیفت‌ها', shifts.map((s, i) => shiftItem(s,
+        `<div class="row">${btn('edit', i, 'ویرایش')}${btn('removeShift', i, 'حذف', 'red')}</div>`)).join('')),
+  design: () => card('⏰ طراحی شیفت', `<form data-form="type">
+      <input name="name" placeholder="نام شیفت (مثلاً عصرکار)" required>
+      <label>ساعت ورود<input name="start" type="time" value="08:00" required></label>
+      <label>ساعت خروج<input name="end" type="time" value="16:00" required></label>
+      <small>اگر ساعت ورود و خروج یکی باشد، شیفت ۲۴ ساعته است.</small>
+      <button>افزودن شیفت</button></form>`
+      + types.map((t, i) => `<div class="item"><b>${t.name}</b><small>${range(t)}</small>${btn('removeType', i, 'حذف', 'red')}</div>`).join(''))
+    + card('📍 مکان شیفت', `<form data-form="place"><input name="name" placeholder="نام مکان" required><button>افزودن مکان</button></form>`
+      + places.map((p, i) => `<div class="item">${p}${btn('removePlace', i, 'حذف', 'red')}</div>`).join('')),
+  staff: () => card('➕ نیروی جدید', `<form data-form="staff">
+      <input name="name" placeholder="نام و نام خانوادگی" required>
+      <input name="user" placeholder="نام کاربری (انگلیسی)" autocapitalize="off" required>
+      <input name="pass" placeholder="رمز عبور" required>
+      <button>افزودن نیرو</button></form>`)
+    + card('👥 نیروها', workers().map(u => `<div class="item"><b>${users[u].name}</b>
+        <small>نام کاربری: ${u} ${users[u].off ? '(غیرفعال)' : ''}</small>
+        <div class="row">${btn('password', u, 'تغییر رمز')}${btn('toggle', u, users[u].off ? 'فعال' : 'غیرفعال')}${btn('removeUser', u, 'حذف', 'red')}</div></div>`).join('')),
+  home() {
+    const mine = shifts.filter(s => s.user === me);
+    const current = mine.find(s => s.now);
+    return card('وضعیت من', (current
+          ? `<p>🟢 الان سر شیفت هستید: <b>${current.type.name}</b> - 📍 ${current.place}</p>`
+          : '<p>⚪ الان شیفت ندارید</p>')
+        + (present.has(me)
+          ? `<p>✅ حضور شما ثبت شد</p>${btn('attend', '', '🚪 اعلام خروج', 'big red')}`
+          : btn('attend', '', '✋ اعلام حضور', 'big green')))
+      + card('📅 شیفت‌های من', mine.map(s => shiftItem(s, btn('ask', shifts.indexOf(s), 'درخواست تغییر شیفت'))).join(''));
+  },
+  account: () => card('🔑 تغییر رمز', `<form data-form="myPass">
+      <input name="pass" type="password" placeholder="رمز جدید" required><button>ذخیره</button></form>`)
+    + (users[me].admin ? card('👤 تغییر نام کاربری', `<form data-form="myUser">
+      <input name="user" value="${me}" autocapitalize="off" required><button>ذخیره</button></form>`) : '')
+    + btn('logout', '', 'خروج از حساب', 'red'),
+};
+
+// ===== دکمه‌ها =====
+const remove = (list, i) => { if (confirm('حذف شود؟')) list.splice(i, 1); };
+const actions = {
+  approve(i) { requests.splice(i, 1); toast('تأیید شد ✅'); },
+  reject(i) { requests.splice(i, 1); toast('رد شد'); },
+  edit: () => toast('ویرایش در نسخه اصلی فعال می‌شود'),
+  removeShift: i => remove(shifts, i),
+  removeType: i => remove(types, i),
+  removePlace: i => remove(places, i),
+  removeUser(u) {
+    if (!confirm('این نیرو حذف شود؟')) return;
+    delete users[u];
+    present.delete(u);
+    shifts = shifts.filter(s => s.user !== u);
+    requests = requests.filter(r => r.user !== u);
+  },
+  password(u) {
+    const pass = prompt('رمز جدید');
+    if (pass) { users[u].pass = en(pass); toast('رمز عوض شد ✅'); }
+  },
+  toggle(u) { users[u].off = !users[u].off; },
+  attend() { present.has(me) ? present.delete(me) : present.add(me); },
+  ask(i) {
+    const text = prompt('چه تغییری می‌خواهید؟');
+    if (!text) return;
+    requests.push({ user: me, text: `${shifts[i].type.name}، ${shifts[i].day}: ${text}` });
+    toast('برای مدیر ارسال شد ✅');
+  },
+  logout() { me = null; tab = ''; },
+};
+
+// ===== فرم‌ها =====
+const forms = {
+  login(v) {
+    const id = en(v.user).toLowerCase(), u = users[id];
+    if (!u || u.off || u.pass !== en(v.pass)) { alert('نام کاربری یا رمز اشتباه است'); return false; }
+    me = id;
+  },
+  shift(v) {
+    shifts.push({ user: v.user, type: types[v.type], place: places[v.place], day: days[v.day] });
+    toast('شیفت ثبت شد ✅');
+  },
+  type(v) { types.push(v); },
+  place(v) { places.push(v.name); },
+  staff(v) {
+    const id = en(v.user).toLowerCase();
+    if (users[id]) { alert('این نام کاربری قبلاً ساخته شده'); return false; }
+    users[id] = { name: v.name, pass: en(v.pass) };
+    toast('نیرو اضافه شد ✅');
+  },
+  myPass(v) { users[me].pass = en(v.pass); toast('رمز عوض شد ✅'); },
+  myUser(v) {
+    const id = en(v.user).toLowerCase();
+    if (id === me) return;
+    if (users[id]) { alert('این نام کاربری قبلاً ساخته شده'); return false; }
+    users[id] = users[me];
+    delete users[me];
+    me = id;
+    toast('نام کاربری عوض شد ✅');
+  },
+};
+
+// ===== اجرا =====
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').style.display = 'block';
+  clearTimeout(timer);
+  timer = setTimeout(() => $('toast').style.display = 'none', 2500);
+}
+
+function render() {
+  document.body.classList.toggle('login', !me);
+  if (!me) {
+    $('main').innerHTML = '<div class="logo">☁️<b>شیفت</b><span>مدیریت شیفت نیروها</span></div>'
+      + card('ورود', `<form data-form="login">
+        <input name="user" placeholder="نام کاربری" autocapitalize="off" required>
+        <input name="pass" type="password" placeholder="رمز عبور" required>
+        <button>ورود</button></form>`);
+    return;
+  }
+  const tabs = users[me].admin
+    ? { now: '🏠<br>الان', plan: '📅<br>برنامه', design: '🛠<br>طراحی', staff: '👥<br>نیروها', account: '⚙️<br>حساب' }
+    : { home: '🏠<br>شیفت من', account: '⚙️<br>حساب' };
+  if (!tabs[tab]) tab = Object.keys(tabs)[0];
+  $('who').textContent = users[me].name;
+  $('main').innerHTML = views[tab]();
+  $('nav').innerHTML = Object.entries(tabs).map(([key, text]) =>
+    `<button data-tab="${key}" class="${key === tab ? 'on' : ''}">${text}</button>`).join('');
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b?.dataset.tab) tab = b.dataset.tab;
+  else if (b?.dataset.act) actions[b.dataset.act](b.dataset.id);
+  else return;
+  render();
+});
+
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const values = Object.fromEntries(new FormData(e.target));
+  if (forms[e.target.dataset.form](values) !== false) render();
+});
+
+render();
+</script>
+</body>
+</html>
