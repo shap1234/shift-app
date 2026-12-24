@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>تست</title></head>
+<body><div id="o">تست...</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js?v=99"></script>
+<script>
+(async()=>{
+let o=document.getElementById('o');
+o.innerHTML='config: '+(typeof SUPABASE_URL==='undefined'?'نیست ❌':SUPABASE_URL);
+o.innerHTML+='<br>lib: '+(typeof supabase==='undefined'?'لود نشد ❌':'هست ✅');
+o.innerHTML+='<br>key: '+(typeof SUPABASE_KEY==='undefined'?'نیست ❌':String(SUPABASE_KEY).slice(0,6)+'...('+String(SUPABASE_KEY).length+')');
+try{
+let r=await fetch(SUPABASE_URL+'/auth/v1/health',{headers:{apikey:SUPABASE_KEY}});
+o.innerHTML+='<br>health: '+r.status+' '+(await r.text());
+}catch(e){o.innerHTML+='<br>health خطا: '+e.message}
+})();
+</script></body></html>
