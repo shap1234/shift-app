@@ -256,6 +256,72 @@ document.addEventListener('submit', e => {
 render();
 </script>
 </style>
+  <style>
+.rep{width:100%;border-collapse:collapse;font-size:12px;text-align:center}
+.rep th,.rep td{padding:8px 2px;border-bottom:1px solid #bae6fd}
+@media print{header,nav,select,button,body::before{display:none}}
+</style>
+<script>
+(() => { // گزارش ورود و خروج
+  const ago = (day, hour) => new Date(new Date(Date.now() - day * 864e5).setHours(hour, 0, 0, 0));
+  const records = [ // نمونه
+    { user: 'maryam', place: places[1], in: new Date(Date.now() - 72e5) },
+    { user: 'ali', place: places[0], in: ago(1, 7), out: ago(1, 19) },
+    { user: 'hossein', place: places[2], in: ago(2, 19), out: ago(1, 7) },
+  ];
+  let chosen = '';
+  const time = d => d.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+  const num = n => n.toLocaleString('fa-IR', { maximumFractionDigits: 1 });
+  const hours = r => r.out ? (r.out - r.in) / 36e5 : 0;
+
+  const page = () => {
+    const admin = users[me].admin;
+    if (!users[chosen]) chosen = '';
+    const list = records
+      .filter(r => users[r.user] && (admin ? !chosen || r.user === chosen : r.user === me))
+      .sort((a, b) => b.in - a.in);
+    const select = `<select id="repUser"><option value="">همه نیروها</option>${workers().map(u =>
+      `<option value="${u}" ${u === chosen ? 'selected' : ''}>${users[u].name}</option>`).join('')}</select>`;
+    return card(admin ? '📊 گزارش نیروها' : '📊 گزارش من', `${admin ? select : ''}
+      <table class="rep">
+        <tr><th>نیرو</th><th>تاریخ</th><th>مکان</th><th>ورود</th><th>خروج</th><th>ساعت</th></tr>
+        ${list.map(r => `<tr><td>${users[r.user].name}</td><td>${r.in.toLocaleDateString('fa-IR')}</td>
+          <td>${r.place}</td><td>${time(r.in)}</td><td>${r.out ? time(r.out) : 'حاضر'}</td>
+          <td>${r.out ? num(hours(r)) : '-'}</td></tr>`).join('')}
+      </table>
+      <p>جمع ساعت کار: <b>${num(list.reduce((sum, r) => sum + hours(r), 0))}</b></p>
+      <button onclick="window.print()">🖨 چاپ / PDF</button>`);
+  };
+
+  // دکمه گزارش در منو
+  const oldRender = render;
+  render = () => {
+    const isReport = tab === 'report';
+    oldRender();
+    if (!me) return;
+    if (!$('nav').querySelector('[data-tab="report"]'))
+      $('nav').insertAdjacentHTML('beforeend', '<button data-tab="report">📊<br>گزارش</button>');
+    if (!isReport) return;
+    tab = 'report';
+    $('main').innerHTML = page();
+    $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  };
+
+  // ثبت ورود و خروج
+  const oldAttend = actions.attend;
+  actions.attend = () => {
+    const open = records.find(r => r.user === me && !r.out);
+    if (open) open.out = new Date();
+    else records.push({ user: me, in: new Date(),
+      place: shifts.find(s => s.user === me && s.now)?.place || '-' });
+    oldAttend();
+  };
+
+  document.addEventListener('change', e => {
+    if (e.target.id === 'repUser') { chosen = e.target.value; render(); }
+  });
+})();
+</script>
 </body>
 </html>
     
