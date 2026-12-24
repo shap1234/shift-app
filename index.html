@@ -755,7 +755,87 @@ S.ready.then(async () => {
   document.getElementById('S_main').innerHTML =
     S.card('خطا در اتصال', `<p>${S.h(e.message)}</p><small>اگر پیام جدول یا app_store را دیدید، SQL قدم ۱ هنوز اجرا نشده است.</small>`);
 });
- </script> 
+ </script>
+  <script>
+// ویرایش شیفت، زمان و مکان در تب طراحی
+S.views.design = () => S.saveBar()
+  + S.card('⏰ شیفت‌های پایه', `<form data-s-form="type">
+      <input name="name" placeholder="نام شیفت جدید" required>
+      <label>ساعت ورود<input name="start" type="time" value="07:00" required></label>
+      <label>ساعت خروج<input name="end" type="time" value="19:00" required></label>
+      <small>برای ۲۴ ساعته، ساعت ورود و خروج را یکی بگذارید.</small>
+      <button>افزودن شیفت جدید</button></form>`
+    + S.d.types.map((t, i) => `<div class="item"><b>${S.h(t.name)}</b>
+      <small>ورود ${S.h(t.start)} تا خروج ${S.h(t.end)}</small>
+      <div class="row S_no">${S.btn('editType', i, '✏️ ویرایش')}
+      ${S.btn('removeType', i, 'حذف', 'red')}</div></div>`).join(''))
+  + S.card('📍 مکان‌ها', `<form data-s-form="place">
+      <input name="name" placeholder="نام مکان جدید" required>
+      <button>افزودن مکان</button></form>`
+    + S.d.places.map((p, i) => `<div class="item">📍 ${S.h(p)}
+      <div class="row S_no">${S.btn('editPlace', i, '✏️ ویرایش')}
+      ${S.btn('removePlace', i, 'حذف', 'red')}</div></div>`).join(''))
+  + S.card('✏️ اصلاح زمان و مکان شیفت‌های ثبت‌شده',
+      S.d.shifts.map((s, i) => S.sItem(s,
+        `<div class="S_no">${S.btn('editShiftTime', i, 'تغییر ساعت و مکان')}</div>`)).join('')
+      || '<small>هنوز شیفتی در برنامه ثبت نشده است.</small>');
+
+S.checkTime = t => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+  return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? t : '';
+};
+S.clockOf = d => String(d.getHours()).padStart(2, '0') + ':' +
+  String(d.getMinutes()).padStart(2, '0');
+
+S.actions.editType = i => {
+  const t = S.d.types[Number(i)];
+  const name = prompt('نام شیفت', t.name);
+  if (name === null || !name.trim()) return;
+  const a = prompt('ساعت ورود؛ مثلاً 07:00', t.start);
+  if (a === null) return;
+  const b = prompt('ساعت خروج؛ مثلاً 19:00', t.end);
+  if (b === null) return;
+  const start = S.checkTime(S.en(a).trim()), end = S.checkTime(S.en(b).trim());
+  if (!start || !end) return alert('ساعت را درست بنویسید؛ مثلاً 07:00 یا 19:30');
+  t.name = name.trim(); t.start = start; t.end = end;
+  S.dirty = true;
+};
+
+S.actions.editPlace = i => {
+  const name = prompt('نام مکان', S.d.places[Number(i)]);
+  if (!name || !name.trim()) return;
+  S.d.places[Number(i)] = name.trim();
+  S.dirty = true;
+};
+
+S.actions.editShiftTime = i => {
+  const s = S.d.shifts[Number(i)];
+  const d0 = new Date(s.starts), d1 = new Date(s.ends);
+  const a = prompt('ساعت ورود این شیفت', S.clockOf(d0));
+  if (a === null) return;
+  const b = prompt('ساعت خروج این شیفت', S.clockOf(d1));
+  if (b === null) return;
+  const startText = S.checkTime(S.en(a).trim());
+  const endText = S.checkTime(S.en(b).trim());
+  if (!startText || !endText)
+    return alert('ساعت را درست بنویسید؛ مثلاً 07:00 یا 19:30');
+  const place = prompt('مکان این شیفت', s.place);
+  if (place === null || !place.trim()) return;
+
+  const start = new Date(s.starts);
+  start.setHours(Number(startText.slice(0, 2)), Number(startText.slice(3, 5)), 0, 0);
+  const length = (S.mins(endText) - S.mins(startText) + 1440) % 1440 || 1440;
+  s.starts = start.toISOString();
+  s.ends = new Date(start.getTime() + length * 60000).toISOString();
+  s.day = S.day(start);
+  s.place = place.trim();
+  s.type.start = startText; s.type.end = endText;
+  if (!S.d.places.includes(s.place)) S.d.places.push(s.place);
+  S.d.shifts.sort((x, y) => String(x.starts).localeCompare(String(y.starts)));
+  S.dirty = true;
+};
+</script>
+   
 </body>
 </html>
     
