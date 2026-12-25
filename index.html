@@ -835,7 +835,161 @@ S.actions.editShiftTime = i => {
   S.dirty = true;
 };
 </script>
-   
+  <script>
+S.ready.then(() => {
+  const style = document.createElement('style');
+  style.textContent = `
+  #chatBox{position:fixed;inset:0;z-index:100001;overflow-y:auto;background:#e0f2fe;
+    font-family:Tahoma,sans-serif;color:#0c4a6e}
+  #chatBox .cw{max-width:520px;margin:auto;padding:12px}
+  #chatBox button,#chatBox input{font:inherit;padding:12px;border-radius:12px;
+    border:1px solid #bae6fd;background:#fff;color:#0c4a6e}
+  #chatBox button{background:#0284c7;color:#fff;border:0}
+  #chatBox .back{background:#64748b}
+  #chatBox .item{background:#fff;padding:13px;border-radius:14px;margin:9px 0;cursor:pointer}
+  #chatBox .msgs{height:55vh;overflow-y:auto;background:#f0f9ff;border-radius:14px;padding:10px}
+  #chatBox .msg{max-width:82%;padding:10px 12px;border-radius:14px;margin:8px 0}
+  #chatBox .row{display:flex;gap:7px;margin-top:9px}
+  #chatBox .row input{flex:1;min-width:0}
+  #chatBox .row button{width:auto}`;
+  document.head.appendChild(style);
+
+  const box = document.createElement('div');
+  box.id = 'chatBox';
+  box.style.display = 'none';
+  document.body.appendChild(box);
+
+  let peer = '', room = '', timer = null;
+  const boss = () => Object.keys(S.d.users).find(u => S.d.users[u]?.admin) || 'admin';
+  const roomOf = other => 'private:' + [S.me, other].sort().join(':');
+
+  function closeChat() {
+    clearInterval(timer);
+    timer = null;
+    box.style.display = 'none';
+  }
+
+  function listUsers() {
+    clearInterval(timer);
+    timer = null;
+    const users = Object.keys(S.d.users)
+      .filter(u => !S.d.users[u].admin && !S.d.users[u].off)
+      .sort((a, b) => {
+        const aNow = S.d.shifts.some(s => s.user === a && S.isNow(s));
+        const bNow = S.d.shifts.some(s => s.user === b && S.isNow(s));
+        return Number(bNow) - Number(aNow);
+      });
+
+    box.innerHTML = `<div class="cw">
+      <button class="back" type="button" data-c="close">بازگشت به برنامه</button>
+      <h3>💬 چت با نیروها</h3>
+      ${users.map(u => {
+        const active = S.d.shifts.some(s => s.user === u && S.isNow(s));
+        return `<div class="item" data-c="open" data-u="${S.h(u)}">
+          <b>${active ? '🟢 ' : ''}${S.h(S.d.users[u].name)}</b>
+          <small>${active ? 'الان سر شیفت' : 'برای ارسال پیام بزنید'}</small>
+        </div>`;
+      }).join('') || '<div class="item">هنوز نیرویی ساخته نشده است.</div>'}
+    </div>`;
+    box.style.display = 'block';
+  }
+
+  function openRoom(other) {
+    clearInterval(timer);
+    peer = other;
+    room = roomOf(other);
+    const title = S.d.users[S.me]?.admin
+      ? 'چت با ' + (S.d.users[other]?.name || other)
+      : 'چت با مدیر';
+
+    box.innerHTML = `<div class="cw">
+      <div class="row">
+        ${S.d.users[S.me]?.admin ? '<button class="back" type="button" data-c="list">نیروها</button>' : ''}
+        <button class="back" type="button" data-c="close">بستن چت</button>
+      </div>
+      <h3>💬 ${S.h(title)}</h3>
+      <div class="msgs" id="cm"><small>در حال دریافت پیام‌ها…</small></div>
+      <form id="cf"><div class="row">
+        <input id="ci" maxlength="2000" placeholder="پیامت را بنویس…" autocomplete="off">
+        <button type="submit">ارسال</button>
+      </div></form>
+    </div>`;
+    box.style.display = 'block';
+    loadMessages(true);
+    timer = setInterval(() => loadMessages(false), 4000);
+  }
+
+  async function loadMessages(scroll) {
+    const currentRoom = room;
+    try {
+      const data = await S.api(S.db.from('chat_messages')
+        .select('*').eq('room', currentRoom)
+        .order('created_at', { ascending: false }).limit(100));
+      if (room !== currentRoom || box.style.display === 'none') return;
+
+      const list = (data || []).reverse();
+      const el = document.getElementById('cm');
+      if (!el) return;
+      el.innerHTML = list.map(m => {
+        const mine = m.sender === S.me;
+        const name = mine ? 'من' : (S.d.users[m.sender]?.name || m.sender);
+        const color = mine ? 'background:#0284c7;color:#fff' : 'background:#fff';
+        return `<div class="msg" style="${color};margin-${mine ? 'left' : 'right'}:auto">
+          <div>${S.h(m.body)}</div>
+          <small style="color:${mine ? '#e0f2fe' : '#64748b'}">${S.h(name)} • ${
+            new Date(m.created_at).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })
+          }</small>
+        </div>`;
+      }).join('') || '<small>هنوز پیامی نیست؛ اولین پیام را بفرستید.</small>';
+      if (scroll) el.scrollTop = el.scrollHeight;
+    } catch (e) {
+      if (scroll) document.getElementById('cm')?.insertAdjacentHTML(
+        'afterbegin', `<small>دریافت پیام نشد: ${S.h(e.message)}</small>`);
+    }
+  }
+
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-c]');
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (b.dataset.c === 'close') closeChat();
+    if (b.dataset.c === 'list') listUsers();
+    if (b.dataset.c === 'open') openRoom(b.dataset.u);
+  });
+
+  box.addEventListener('submit', async e => {
+    if (e.target.id !== 'cf') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const input = document.getElementById('ci');
+    const body = input.value.trim();
+    if (!body) return;
+    input.value = '';
+    try {
+      await S.api(S.db.from('chat_messages').insert({
+        room, sender: S.me, body
+      }));
+      await loadMessages(true);
+    } catch (err) {
+      input.value = body;
+      alert('ارسال نشد: ' + err.message);
+    }
+  });
+
+  // دکمه چت در بالای برنامه
+  const header = document.querySelector('#S_app header');
+  header.insertAdjacentHTML('beforeend',
+    '<button type="button" id="chatBtn" style="width:auto;margin:0;padding:8px 12px">💬 چت</button>');
+  document.getElementById('chatBtn').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!S.me || !S.d.users[S.me]) return alert('اول وارد برنامه شوید.');
+    if (S.d.users[S.me].admin) listUsers();
+    else openRoom(boss());
+  });
+});
+  </script>
 </body>
 </html>
     
