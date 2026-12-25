@@ -1232,6 +1232,732 @@ S.ready.then(() => {
   }, 2000);
 });
   </script>
+  <script>
+S.ready.then(() => {
+  const config = {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' }
+    ]
+  };
+
+  const style = document.createElement('style');
+  style.textContent = `
+  #videoCall{position:fixed;inset:0;z-index:100003;display:none;overflow-y:auto;
+    background:#0f172a;color:#fff;font-family:Tahoma,sans-serif}
+  #videoCall .vbox{max-width:560px;margin:auto;padding:14px}
+  #videoCall button{font:inherit;padding:13px;border:0;border-radius:12px;
+    background:#0284c7;color:#fff;margin:4px}
+  #videoCall .user{width:100%;display:block;text-align:right;background:#e0f2fe;color:#0c4a6e}
+  #videoCall .stop{background:#dc2626}
+  #videoCall .back{background:#64748b}
+  #videoCall video{width:100%;max-height:55vh;background:#000;border-radius:16px;object-fit:cover}
+  #videoCall #localCam{width:110px;height:145px;position:fixed;bottom:85px;left:18px;
+    border:2px solid #fff;z-index:2;transform:scaleX(-1)}
+  #videoCall .small{color:#cbd5e1;line-height:2}`;
+  document.head.appendChild(style);
+
+  const root = document.createElement('div');
+  root.id = 'videoCall';
+  document.body.appendChild(root);
+
+  let ch = null, session = null, incoming = null, timer = null;
+  const nameOf = u => S.d.users[u]?.name || u;
+  const newId = () => crypto.randomUUID?.() || String(Date.now()) + Math.random();
+
+  function closeScreen() {
+    root.style.display = 'none';
+    root.innerHTML = '';
+  }
+
+  function message(text, back = true) {
+    root.innerHTML = `<div class="vbox"><h3>🎥 تماس تصویری</h3><p>${S.h(text)}</p>
+      ${back ? '<button class="back" type="button" data-vc="close">بازگشت</button>' : ''}</div>`;
+    root.style.display = 'block';
+  }
+
+  function listView() {
+    const admin = !!S.d.users[S.me]?.admin;
+    const people = Object.keys(S.d.users).filter(u => admin
+      ? (!S.d.users[u].admin && !S.d.users[u].off)
+      : !!S.d.users[u].admin);
+
+    root.innerHTML = `<div class="vbox"><h3>🎥 تماس تصویری</h3>
+      <p class="small">مدارا: تماس با هر نفر به صورت یک‌به‌یک انجام می‌شود.</p>
+      ${people.map(u => `<button class="user" type="button" data-vc="call" data-u="${S.h(u)}">
+        🎥 ${S.h(nameOf(u))}</button>`).join('') ||
+        '<p>هنوز نیرویی برای تماس وجود ندارد.</p>'}
+      <button class="back" type="button" data-vc="close">بستن</button></div>`;
+    root.style.display = 'block';
+  }
+
+  function activeView() {
+    if (!session) return;
+    root.innerHTML = `<div class="vbox">
+      <h3>🎥 ${S.h(nameOf(session.peer))}</h3>
+      <p class="small" id="vcStatus">${S.h(session.label)}</p>
+      <video id="remoteCam" autoplay playsinline></video>
+      <video id="localCam" autoplay playsinline muted></video>
+      <div style="margin-top:10px">
+        <button type="button" id="vcMic" data-vc="mic">قطع میکروفن</button>
+        <button type="button" id="vcCam" data-vc="cam">خاموش کردن دوربین</button>
+        <button class="stop" type="button" data-vc="hangup">پایان تماس</button>
+      </div></div>`;
+    root.style.display = 'block';
+    attachVideo();
+  }
+
+  function attachVideo() {
+    if (!session) return;
+    const rv = document.getElementById('remoteCam');
+    const lv = document.getElementById('localCam');
+    if (rv) {
+      rv.srcObject = session.remote;
+      rv.play().catch(() => {});
+    }
+    if (lv) {
+      lv.srcObject = session.local;
+      lv.play().catch(() => {});
+    }
+  }
+
+  function updateButtons() {
+    if (!session) return;
+    const mic = session.local.getAudioTracks()[0];
+    const cam = session.videoTrack || session.local.getVideoTracks()[0];
+    const mb = document.getElementById('vcMic');
+    const cb = document.getElementById('vcCam');
+    if (mb && mic) mb.textContent = mic.enabled ? 'قطع میکروفن' : 'وصل میکروفن';
+    if (cb && cam) cb.textContent = cam.enabled ? 'خاموش کردن دوربین' : 'روشن کردن دوربین';
+  }
+
+  function status(text) {
+    if (session) session.label = text;
+    const el = document.getElementById('vcStatus');
+    if (el) el.textContent = text;
+  }
+
+  async function signal(to, kind, id, sdp = '') {
+    if (!ch) throw new Error('ارتباط تماس آماده نشد؛ چند ثانیه صبر کنید.');
+    await ch.send({
+      type: 'broadcast',
+      event: 'video',
+      payload: { to, from: S.me, kind, id, sdp }
+    });
+  }
+
+  function waitIce(pc) {
+    return new Promise(done => {
+      if (pc.iceGatheringState === 'complete') return done();
+      const t = setTimeout(finish, 8000);
+      function finish() {
+        clearTimeout(t);
+        pc.removeEventListener('icegatheringstatechange', check);
+        done();
+      }
+      function check() {
+        if (pc.iceGatheringState === 'complete') finish();
+      }
+      pc.addEventListener('icegatheringstatechange', check);
+    });
+  }
+
+  async function createSession(peer, id, label) {
+    if (!navigator.mediaDevices?.getUserMedia)
+      throw new Error('این مرورگر از تماس تصویری پشتیبانی نمی‌کند؛ با Chrome امتحان کنید.');
+
+    const local = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }
+    });
+
+    const pc = new RTCPeerConnection(config);
+    const s = { id, peer, owner: S.me, local, remote: new MediaStream(), pc, label };
+    session = s;
+
+    local.getTracks().forEach(track => pc.addTrack(track, local));
+    pc.ontrack = e => {
+      if (!s.remote.getTracks().includes(e.track)) s.remote.addTrack(e.track);
+      attachVideo();
+    };
+    pc.onconnectionstatechange = () => {
+      if (session !== s) return;
+      if (['connected', 'completed'].includes(pc.connectionState)) {
+        clearTimeout(timer);
+        status('تماس تصویری برقرار شد 🟢');
+      } else if (pc.connectionState === 'failed') {
+        status('اتصال تصویری نشد؛ اینترنت را عوض کنید.');
+      } else if (pc.connectionState === 'disconnected') {
+        status('اتصال ضعیف شده است…');
+      }
+    };
+
+    activeView();
+    return s;
+  }
+
+  function endCall(notify = true) {
+    const s = session;
+    session = null;
+    clearTimeout(timer);
+    timer = null;
+    if (s && notify)
+      signal(s.peer, 'bye', s.id).catch(() => {});
+    if (s) {
+      s.local.getTracks().forEach(t => t.stop());
+      try { s.pc.close(); } catch (e) {}
+    }
+    closeScreen();
+  }
+
+  function errorText(e) {
+    if (e?.name === 'NotAllowedError')
+      return 'اجازه دوربین یا میکروفن داده نشد. از تنظیمات مرورگر، Camera و Microphone را برای این سایت مجاز کنید.';
+    return e?.message || String(e);
+  }
+
+  async function receive(m) {
+    if (!m || m.to !== S.me) return;
+
+    if (m.kind === 'offer') {
+      if (session || incoming) {
+        signal(m.from, 'bye', m.id).catch(() => {});
+        return;
+      }
+      incoming = { id: m.id, from: m.from, sdp: m.sdp, owner: S.me };
+      root.innerHTML = `<div class="vbox"><h3>🎥 تماس تصویری دریافتی</h3>
+        <p><b>${S.h(nameOf(m.from))}</b> می‌خواهد با شما تصویری صحبت کند.</p>
+        <button type="button" data-vc="accept" style="background:#16a34a">پذیرش و روشن کردن دوربین</button>
+        <button class="stop" type="button" data-vc="reject">رد</button></div>`;
+      root.style.display = 'block';
+    }
+
+    if (m.kind === 'answer' && session && session.id === m.id) {
+      try {
+        await session.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+      } catch (e) {
+        status('پاسخ تماس دریافت شد، اما اتصال نشد.');
+      }
+    }
+
+    if (m.kind === 'bye') {
+      if (session && session.id === m.id) endCall(false);
+      if (incoming && incoming.id === m.id) {
+        incoming = null;
+        closeScreen();
+      }
+    }
+  }
+
+  root.addEventListener('click', async e => {
+    const b = e.target.closest('[data-vc]');
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const act = b.dataset.vc;
+
+    try {
+      if (act === 'close') closeScreen();
+
+      if (act === 'call') {
+        const peer = b.dataset.u;
+        const id = newId();
+        message('در حال آماده کردن دوربین و میکروفن…', false);
+        const s = await createSession(peer, id, 'در حال تماس گرفتن…');
+        const offer = await s.pc.createOffer();
+        await s.pc.setLocalDescription(offer);
+        await waitIce(s.pc);
+        if (session !== s) return;
+        await signal(peer, 'offer', id, s.pc.localDescription.sdp);
+        status('در انتظار پاسخ طرف مقابل…');
+        timer = setTimeout(() => {
+          if (session === s) {
+            endCall(true);
+            alert('طرف مقابل به تماس پاسخ نداد.');
+          }
+        }, 45000);
+      }
+
+      if (act === 'accept') {
+        const p = incoming;
+        if (!p) return;
+        incoming = null;
+        message('در حال اتصال…', false);
+        const s = await createSession(p.from, p.id, 'در حال اتصال تصویری…');
+        await s.pc.setRemoteDescription({ type: 'offer', sdp: p.sdp });
+        const answer = await s.pc.createAnswer();
+        await s.pc.setLocalDescription(answer);
+        await waitIce(s.pc);
+        if (session !== s) return;
+        await signal(p.from, 'answer', p.id, s.pc.localDescription.sdp);
+        status('در حال اتصال…');
+      }
+
+      if (act === 'reject') {
+        const p = incoming;
+        incoming = null;
+        if (p) signal(p.from, 'bye', p.id).catch(() => {});
+        closeScreen();
+      }
+
+      if (act === 'hangup') endCall(true);
+
+      if (act === 'mic' && session) {
+        const t = session.local.getAudioTracks()[0];
+        if (t) t.enabled = !t.enabled;
+        updateButtons();
+      }
+
+      if (act === 'cam' && session) {
+        const t = session.local.getVideoTracks()[0];
+        if (t) t.enabled = !t.enabled;
+        updateButtons();
+      }
+    } catch (err) {
+      endCall(true);
+      alert('تماس تصویری انجام نشد:\n' + errorText(err));
+    }
+  });
+
+  ch = S.db.channel('shift-video-calls');
+  ch.on('broadcast', { event: 'video' }, m => receive(m.payload)).subscribe();
+
+  document.querySelector('#S_app header').insertAdjacentHTML('beforeend',
+    '<button type="button" id="videoTop" style="width:auto;margin:0;padding:8px 10px">🎥</button>');
+
+  document.getElementById('videoTop').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!S.me || !S.d.users[S.me]) return alert('اول وارد برنامه شوید.');
+    if (session || incoming) {
+      root.style.display = 'block';
+      return;
+    }
+    listView();
+  });
+
+  setInterval(() => {
+    if (session && session.owner !== S.me) endCall(false);
+    if (incoming && incoming.owner !== S.me) {
+      incoming = null;
+      closeScreen();
+    }
+  }, 2000);
+});
+  </script>
+  <script>
+S.ready.then(() => {
+  const ice = {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' }
+    ]
+  };
+
+  const style = document.createElement('style');
+  style.textContent = `
+  #groupCall{position:fixed;inset:0;z-index:100005;display:none;overflow-y:auto;
+    background:#0f172a;color:#fff;font-family:Tahoma,sans-serif}
+  #groupCall .gw{max-width:900px;margin:auto;padding:14px}
+  #groupCall button{font:inherit;padding:12px;border:0;border-radius:12px;
+    background:#0284c7;color:#fff;margin:4px}
+  #groupCall .gbig{display:block;width:100%;margin:10px 0;padding:16px}
+  #groupCall .gray{background:#64748b}
+  #groupCall .red{background:#dc2626}
+  #groupCall .green{background:#16a34a}
+  #groupCall #gVideos{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+  #groupCall .tile{background:#1e293b;padding:6px;border-radius:12px;text-align:center}
+  #groupCall video{width:100%;height:210px;background:#000;border-radius:9px;object-fit:cover}`;
+  document.head.appendChild(style);
+
+  const root = document.createElement('div');
+  root.id = 'groupCall';
+  document.body.appendChild(root);
+
+  let ch = null, local = null, timer = null;
+  const pcs = new Map();
+  const offering = new Set();
+  const nameOf = u => S.d.users[u]?.name || u;
+
+  function status(t) {
+    const el = document.getElementById('gStatus');
+    if (el) el.textContent = t;
+  }
+
+  function menu() {
+    local = null;
+    root.innerHTML = `<div class="gw">
+      <h3>👥 تماس گروهی شیفت</h3>
+      <p>برای شرکت در تماس، یکی از دو حالت زیر را بزنید:</p>
+      <button class="gbig green" data-g="joinAudio">🎙 ورود فقط با میکروفن</button>
+      <button class="gbig" data-g="joinVideo">🎥 ورود با میکروفن و دوربین</button>
+      <p style="color:#cbd5e1;line-height:2">
+        بقیه نیروهایی که می‌خواهند در تماس باشند هم باید همین دکمه 👥 را بزنند
+        و در همین لحظه وارد اتاق گروهی شوند.
+      </p>
+      <button class="gray" data-g="close">بستن</button>
+    </div>`;
+    root.style.display = 'block';
+  }
+
+  function drawVideos() {
+    const box = document.getElementById('gVideos');
+    if (!box) return;
+    box.innerHTML = '';
+
+    const add = (title, stream, mine) => {
+      const d = document.createElement('div');
+      d.className = 'tile';
+      d.innerHTML = `<video autoplay playsinline ${mine ? 'muted' : ''}></video><small>${S.h(title)}</small>`;
+      d.querySelector('video').srcObject = stream;
+      box.appendChild(d);
+    };
+
+    if (local) add('من', local, true);
+    for (const [u, item] of pcs) add(nameOf(u), item.stream, false);
+  }
+
+  function callScreen() {
+    const hasVideo = local?.getVideoTracks().length;
+    root.innerHTML = `<div class="gw">
+      <h3>👥 اتاق گروهی</h3>
+      <p id="gStatus">در حال پیدا کردن افرادی که وارد اتاق شده‌اند…</p>
+      <div id="gVideos"></div>
+      <div style="margin-top:12px">
+        <button data-g="mic" style="background:#0284c7">قطع میکروفن من</button>
+        ${hasVideo ? '<button data-g="cam">خاموش کردن دوربین من</button>' : ''}
+        <button class="red" data-g="leave">خروج از تماس</button>
+      </div>
+    </div>`;
+    drawVideos();
+  }
+
+  async function send(kind, to, sdp = '') {
+    if (!ch) return;
+    await ch.send({
+      type: 'broadcast',
+      event: 'mesh',
+      payload: { kind, from: S.me, to: to || '', sdp }
+    });
+  }
+
+  function waitIce(pc) {
+    return new Promise(done => {
+      if (pc.iceGatheringState === 'complete') return done();
+      const t = setTimeout(finish, 8000);
+      function finish() {
+        clearTimeout(t);
+        pc.removeEventListener('icegatheringstatechange', check);
+        done();
+      }
+      function check() {
+        if (pc.iceGatheringState === 'complete') finish();
+      }
+      pc.addEventListener('icegatheringstatechange', check);
+    });
+  }
+
+  function ensurePC(uid) {
+    if (pcs.has(uid)) return pcs.get(uid);
+    const pc = new RTCPeerConnection(ice);
+    const item = { pc, stream: new MediaStream() };
+    pcs.set(uid, item);
+
+    local.getTracks().forEach(t => pc.addTrack(t, local));
+
+    pc.ontrack = e => {
+      if (!item.stream.getTracks().includes(e.track))
+        item.stream.addTrack(e.track);
+      drawVideos();
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected')
+        status('اتصال گروهی فعال است 🟢');
+    };
+
+    drawVideos();
+    return item;
+  }
+
+  async function offerTo(uid) {
+    if (offering.has(uid) || !local) return;
+    offering.add(uid);
+    try {
+      const item = ensurePC(uid);
+      if (item.pc.signalingState !== 'stable') return;
+      const offer = await item.pc.createOffer();
+      await item.pc.setLocalDescription(offer);
+      await waitIce(item.pc);
+      if (local) await send('offer', uid, item.pc.localDescription.sdp);
+    } catch (e) {
+      status('ارتباط با یکی از نفرات دیرتر دوباره امتحان می‌شود…');
+    } finally {
+      offering.delete(uid);
+    }
+  }
+
+  function handleKnown(uid) {
+    if (!local || !uid || uid === S.me) return;
+    const old = pcs.get(uid);
+    if (S.me < uid && !old && !offering.has(uid)) offerTo(uid);
+  }
+
+  function removePeer(uid) {
+    const item = pcs.get(uid);
+    if (!item) return;
+    try { item.pc.close(); } catch (e) {}
+    pcs.delete(uid);
+    drawVideos();
+  }
+
+  async function receive(m) {
+    if (!local || !m || m.from === S.me) return;
+    if (m.to && m.to !== S.me) return;
+
+    try {
+      if (m.kind === 'hello') {
+        send('here', m.from).catch(() => {});
+        handleKnown(m.from);
+      }
+
+      if (m.kind === 'here') handleKnown(m.from);
+
+      if (m.kind === 'offer') {
+        const item = ensurePC(m.from);
+        await item.pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+        const answer = await item.pc.createAnswer();
+        await item.pc.setLocalDescription(answer);
+        await waitIce(item.pc);
+        await send('answer', m.from, item.pc.localDescription.sdp);
+      }
+
+      if (m.kind === 'answer') {
+        const item = pcs.get(m.from);
+        if (item && item.pc.signalingState === 'have-local-offer')
+          await item.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+      }
+
+      if (m.kind === 'bye') removePeer(m.from);
+    } catch (e) {}
+  }
+
+  async function join(withVideo) {
+    if (local) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      alert('این مرورگر امکان تماس را ندارد؛ با Chrome باز کنید.');
+      return;
+    }
+
+    try {
+      local = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: withVideo ? {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          facingMode: 'user'
+        } : false
+      });
+    } catch (e) {
+      alert(e?.name === 'NotAllowedError'
+        ? 'اجازه میکروفن یا دوربین داده نشد؛ آن را در تنظیمات مرورگر مجاز کنید.'
+        : 'میکروفن یا دوربین آماده نشد: ' + (e.message || e));
+      return;
+    }
+
+    callScreen();
+    await send('hello');
+    setTimeout(() => { if (local) send('hello'); }, 1500);
+    timer = setInterval(() => { if (local) send('hello'); }, 10000);
+  }
+
+  async function leave(notify = true) {
+    if (notify && local) await send('bye').catch(() => {});
+    clearInterval(timer);
+    timer = null;
+    pcs.forEach(item => { try { item.pc.close(); } catch (e) {} });
+    pcs.clear();
+    if (local) local.getTracks().forEach(t => t.stop());
+    local = null;
+    root.style.display = 'none';
+    root.innerHTML = '';
+  }
+
+  root.addEventListener('click', async e => {
+    const b = e.target.closest('[data-g]');
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const act = b.dataset.g;
+    if (act === 'close') root.style.display = 'none';
+    if (act === 'joinAudio') await join(false);
+    if (act === 'joinVideo') await join(true);
+    if (act === 'leave') await leave(true);
+
+    if (act === 'mic' && local) {
+      const t = local.getAudioTracks()[0];
+      if (t) t.enabled = !t.enabled;
+      b.textContent = t?.enabled ? 'قطع میکروفن من' : 'وصل میکروفن من';
+    }
+
+    if (act === 'cam' && local) {
+      const t = local.getVideoTracks()[0];
+      if (t) t.enabled = !t.enabled;
+      b.textContent = t?.enabled ? 'خاموش کردن دوربین من' : 'روشن کردن دوربین من';
+    }
+  });
+
+  ch = S.db.channel('shift-group-mesh-room');
+  ch.on('broadcast', { event: 'mesh' }, m => receive(m.payload)).subscribe();
+
+  document.querySelector('#S_app header').insertAdjacentHTML('beforeend',
+    '<button type="button" id="groupTop" style="width:auto;margin:0;padding:8px 10px">👥</button>');
+
+  document.getElementById('groupTop').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!S.me || !S.d.users[S.me]) return alert('اول وارد برنامه شوید.');
+    if (local) {
+      root.style.display = 'block';
+      drawVideos();
+    } else menu();
+  });
+
+  setInterval(() => {
+    if (local && !S.me) leave(false);
+  }, 2000);
+});
+      </script>
+  <script>
+(() => {
+  document.head.insertAdjacentHTML('beforeend', `<style>
+    #S_app #chatBtn,#S_app #voiceTop,#S_app #videoTop,#S_app #groupTop,
+    #S_app #S_nav{display:none!important}
+    #S_app #smOpen{width:auto;margin:0;padding:9px 13px;background:#fff;
+      color:#0369a1;font-weight:bold}
+    #smShade{display:none;position:fixed;inset:0;z-index:100010;background:#0007}
+    #smShade.on{display:block}
+    #smSide{position:fixed;top:0;right:0;bottom:0;width:290px;max-width:86vw;
+      z-index:100011;background:#f0f9ff;padding:16px;overflow-y:auto;
+      transform:translateX(110%);transition:.2s;color:#0c4a6e;font-family:Tahoma,sans-serif}
+    #smSide.on{transform:translateX(0)}
+    #smSide h3{margin:5px 0 16px}
+    #smSide button{display:block;width:100%;margin:7px 0;padding:13px;
+      border:0;border-radius:12px;background:#fff;color:#0c4a6e;font:inherit;text-align:right}
+    #smSide button.on{background:#0284c7;color:#fff;font-weight:bold}
+    #smSide .line{border-top:1px solid #bae6fd;margin:14px 0}
+    #smSide .out{background:#fee2e2;color:#b91c1c}
+  </style>`);
+
+  const header = document.querySelector('#S_app header');
+  header.insertAdjacentHTML('beforebegin', '');
+  header.insertAdjacentHTML('afterbegin',
+    '<button type="button" id="smOpen">☰ منو</button>');
+
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="smShade"></div>
+    <aside id="smSide"></aside>`);
+
+  const side = document.getElementById('smSide');
+  const shade = document.getElementById('smShade');
+  const openBtn = document.getElementById('smOpen');
+
+  function closeSide() {
+    side.classList.remove('on');
+    shade.classList.remove('on');
+  }
+
+  function openSide() {
+    drawSide();
+    side.classList.add('on');
+    shade.classList.add('on');
+  }
+
+  function drawSide() {
+    if (!S.me || !S.d.users[S.me]) {
+      closeSide();
+      openBtn.style.display = 'none';
+      return;
+    }
+
+    openBtn.style.display = 'block';
+    const admin = !!S.d.users[S.me].admin;
+    const tabs = admin ? [
+      ['now', '🏠 وضعیت الان'],
+      ['plan', '📅 برنامه شیفت‌ها'],
+      ['report', '📊 گزارش ورود و خروج'],
+      ['design', '🛠 طراحی شیفت و مکان'],
+      ['staff', '👥 نیروها'],
+      ['account', '⚙️ حساب و رمز من']
+    ] : [
+      ['home', '🏠 شیفت من و اعلام حضور'],
+      ['report', '📊 گزارش من'],
+      ['account', '⚙️ حساب و رمز من']
+    ];
+
+    side.innerHTML = `<h3>☁️ شیفت<br>
+      <small>${S.h(S.d.users[S.me].name)}</small></h3>
+      ${tabs.map(([key, text]) =>
+        `<button type="button" class="${S.tab === key ? 'on' : ''}"
+          data-sm-tab="${key}">${text}</button>`).join('')}
+      <div class="line"></div>
+      <button type="button" data-sm-go="chat">💬 چت متنی</button>
+      <button type="button" data-sm-go="voice">📞 تماس صوتی</button>
+      <button type="button" data-sm-go="video">🎥 تماس تصویری</button>
+      <button type="button" data-sm-go="group">👥 تماس چندنفره</button>
+      <div class="line"></div>
+      <button type="button" class="out" data-sm-exit>خروج از حساب</button>`;
+  }
+
+  const oldDraw = S.draw;
+  S.draw = function () {
+    oldDraw();
+    // حذف کارت منوی قدیمی؛ چون همه گزینه‌ها به منوی کنار منتقل شده‌اند
+    [...document.querySelectorAll('#S_main > .card')]
+      .find(x => x.querySelector('details'))?.remove();
+    drawSide();
+  };
+
+  openBtn.onclick = e => {
+    e.stopPropagation();
+    openSide();
+  };
+  shade.onclick = closeSide;
+
+  side.onclick = e => {
+    const tab = e.target.closest('[data-sm-tab]');
+    const go = e.target.closest('[data-sm-go]');
+
+    if (tab) {
+      S.tab = tab.dataset.smTab;
+      closeSide();
+      S.draw();
+      return;
+    }
+
+    if (go) {
+      closeSide();
+      const ids = {
+        chat: 'chatBtn',
+        voice: 'voiceTop',
+        video: 'videoTop',
+        group: 'groupTop'
+      };
+      document.getElementById(ids[go.dataset.smGo])?.click();
+      return;
+    }
+
+    if (e.target.closest('[data-sm-exit]')) {
+      closeSide();
+      S.actions.logout();
+      S.draw();
+    }
+  };
+
+  if (S.me) S.draw();
+})();
+                                   </script>
 </body>
 </html>
     
