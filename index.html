@@ -990,6 +990,248 @@ S.ready.then(() => {
   });
 });
   </script>
+  <script>
+S.ready.then(() => {
+  const rtcConfig = {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' }
+    ]
+  };
+  let channel = null, call = null, pending = null, menuOpen = false;
+  const audio = new Audio();
+  audio.autoplay = true;
+  document.body.appendChild(audio);
+
+  const box = document.createElement('div');
+  box.style.cssText = 'display:none;position:fixed;z-index:100002;left:10px;right:10px;top:75px;max-width:480px;margin:auto;background:#fff;border-radius:20px;padding:16px;box-shadow:0 10px 35px #07598588;font-family:Tahoma,sans-serif;color:#0c4a6e';
+  document.body.appendChild(box);
+
+  const userName = u => S.d.users[u]?.name || u;
+  const newId = () => crypto.randomUUID?.() || String(Date.now()) + Math.random();
+
+  function draw() {
+    let html = '';
+    if (menuOpen && !call && !pending) {
+      const admin = !!S.d.users[S.me]?.admin;
+      const list = Object.keys(S.d.users).filter(u => admin
+        ? (!S.d.users[u].admin && !S.d.users[u].off)
+        : !!S.d.users[u].admin);
+      html = `<h3 style="margin-top:0">📞 تماس صوتی</h3>` +
+        (list.map(u => `<button data-v="call" data-u="${S.h(u)}" style="display:block;width:100%;margin:7px 0;padding:13px;border:0;border-radius:12px;background:#e0f2fe;color:#0c4a6e;font:inherit">
+          📞 ${S.h(userName(u))}</button>`).join('') || '<p>هنوز نیرویی در لیست نیست.</p>') +
+        `<button data-v="closeMenu" style="width:100%;padding:11px;border:0;border-radius:12px;background:#64748b;color:#fff;font:inherit">بستن</button>`;
+    }
+    if (pending) {
+      html = `<h3 style="margin-top:0">📞 تماس صوتی دریافتی</h3>
+        <p><b>${S.h(userName(pending.from))}</b> با شما تماس می‌گیرد.</p>
+        <div style="display:flex;gap:8px">
+          <button data-v="accept" style="flex:1;padding:14px;border:0;border-radius:12px;background:#16a34a;color:#fff;font:inherit">پذیرش و روشن کردن میکروفن</button>
+          <button data-v="reject" style="padding:14px;border:0;border-radius:12px;background:#dc2626;color:#fff;font:inherit">رد</button>
+        </div>`;
+    }
+    if (call) {
+      const muted = call.stream?.getAudioTracks()[0]?.enabled === false;
+      html = `<h3 style="margin-top:0">📞 تماس با ${S.h(userName(call.peer))}</h3>
+        <p id="vstatus">${S.h(call.label)}</p>
+        <div style="display:flex;gap:8px">
+          <button data-v="mute" style="flex:1;padding:13px;border:0;border-radius:12px;background:#0284c7;color:#fff;font:inherit">${muted ? 'روشن کردن میکروفن' : 'بی‌صدا کردن'}</button>
+          <button data-v="end" style="padding:13px;border:0;border-radius:12px;background:#dc2626;color:#fff;font:inherit">پایان</button>
+        </div>`;
+    }
+    box.innerHTML = html;
+    box.style.display = html ? 'block' : 'none';
+  }
+
+  function status(text) {
+    if (call) call.label = text;
+    const el = document.getElementById('vstatus');
+    if (el) el.textContent = text;
+  }
+
+  async function signal(to, kind, sdp, callId, from) {
+    if (!channel) throw new Error('سرویس تماس هنوز آماده نیست؛ چند ثانیه صبر کنید.');
+    await channel.send({
+      type: 'broadcast',
+      event: 'voice',
+      payload: { to, from: from || S.me, kind, sdp: sdp || '', callId }
+    });
+  }
+
+  function waitIce(pc) {
+    return new Promise(done => {
+      if (pc.iceGatheringState === 'complete') return done();
+      const timer = setTimeout(finish, 8000);
+      function finish() {
+        clearTimeout(timer);
+        pc.removeEventListener('icegatheringstatechange', check);
+        done();
+      }
+      function check() {
+        if (pc.iceGatheringState === 'complete') finish();
+      }
+      pc.addEventListener('icegatheringstatechange', check);
+    });
+  }
+
+  async function makePeer(peer, id) {
+    if (!navigator.mediaDevices?.getUserMedia)
+      throw new Error('این مرورگر امکان تماس صوتی ندارد؛ با Chrome باز کنید.');
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: false
+    });
+    const pc = new RTCPeerConnection(rtcConfig);
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    const c = { id, peer, me: S.me, pc, stream, label: 'در حال برقراری ارتباط…', timer: null };
+    call = c;
+
+    pc.ontrack = e => {
+      audio.srcObject = e.streams[0] || new MediaStream([e.track]);
+      audio.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (call !== c) return;
+      if (['connected', 'completed'].includes(pc.connectionState)) {
+        clearTimeout(c.timer);
+        status('در حال تماس 🟢');
+      } else if (pc.connectionState === 'failed') {
+        status('اتصال صوتی برقرار نشد؛ شبکه را تغییر دهید.');
+      } else if (pc.connectionState === 'disconnected') {
+        status('ارتباط قطع یا ضعیف شده…');
+      }
+    };
+    draw();
+    return c;
+  }
+
+  function cleanup(notify) {
+    const c = call;
+    call = null;
+    if (c && notify)
+      signal(c.peer, 'bye', '', c.id, c.me).catch(() => {});
+    if (c) {
+      clearTimeout(c.timer);
+      c.stream?.getTracks().forEach(t => t.stop());
+      try { c.pc.close(); } catch (e) {}
+    }
+    audio.srcObject = null;
+    draw();
+  }
+
+  async function receive(m) {
+    if (!m || m.to !== S.me) return;
+
+    if (m.kind === 'offer') {
+      if (call || pending) {
+        signal(m.from, 'bye', '', m.callId, S.me).catch(() => {});
+        return;
+      }
+      pending = { id: m.callId, from: m.from, sdp: m.sdp, me: S.me };
+      menuOpen = false;
+      draw();
+    }
+
+    if (m.kind === 'answer' && call && call.id === m.callId) {
+      try {
+        await call.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+      } catch (e) {
+        status('پاسخ تماس دریافت شد اما اتصال نشد.');
+      }
+    }
+
+    if (m.kind === 'bye') {
+      if (call && call.id === m.callId) cleanup(false);
+      if (pending && pending.id === m.callId) {
+        pending = null;
+        draw();
+      }
+    }
+  }
+
+  box.addEventListener('click', async e => {
+    const b = e.target.closest('[data-v]');
+    if (!b) return;
+    const act = b.dataset.v;
+    try {
+      if (act === 'closeMenu') {
+        menuOpen = false;
+        draw();
+      }
+      if (act === 'call') {
+        const target = b.dataset.u;
+        menuOpen = false;
+        const id = newId();
+        const c = await makePeer(target, id);
+        status('در حال صدا زدن…');
+        const offer = await c.pc.createOffer();
+        await c.pc.setLocalDescription(offer);
+        await waitIce(c.pc);
+        if (call !== c) return;
+        await signal(target, 'offer', c.pc.localDescription.sdp, id, c.me);
+        c.timer = setTimeout(() => {
+          if (call === c) {
+            cleanup(true);
+            alert('طرف مقابل به تماس پاسخ نداد.');
+          }
+        }, 45000);
+      }
+      if (act === 'accept') {
+        const p = pending;
+        pending = null;
+        if (!p) return;
+        const c = await makePeer(p.from, p.id);
+        await c.pc.setRemoteDescription({ type: 'offer', sdp: p.sdp });
+        const answer = await c.pc.createAnswer();
+        await c.pc.setLocalDescription(answer);
+        await waitIce(c.pc);
+        await signal(p.from, 'answer', c.pc.localDescription.sdp, p.id, c.me);
+        status('در حال اتصال…');
+      }
+      if (act === 'reject') {
+        const p = pending;
+        pending = null;
+        if (p) signal(p.from, 'bye', '', p.id, p.me).catch(() => {});
+        draw();
+      }
+      if (act === 'end') cleanup(true);
+      if (act === 'mute') {
+        const track = call?.stream?.getAudioTracks()[0];
+        if (track) track.enabled = !track.enabled;
+        draw();
+      }
+    } catch (err) {
+      cleanup(false);
+      alert(err?.name === 'NotAllowedError'
+        ? 'اجازه میکروفن داده نشد. آن را در تنظیمات مرورگر برای این سایت روشن کنید.'
+        : 'تماس برقرار نشد: ' + (err?.message || err));
+    }
+  });
+
+  channel = S.db.channel('shift-voice-calls');
+  channel.on('broadcast', { event: 'voice' }, m => receive(m.payload)).subscribe();
+
+  const header = document.querySelector('#S_app header');
+  header.insertAdjacentHTML('beforeend',
+    '<button type="button" id="voiceTop" title="تماس صوتی" style="width:auto;margin:0;padding:8px 12px">📞</button>');
+  document.getElementById('voiceTop').addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!S.me || !S.d.users[S.me]) return alert('اول وارد برنامه شوید.');
+    if (call || pending) return draw();
+    menuOpen = !menuOpen;
+    draw();
+  });
+
+  setInterval(() => {
+    if (call && call.me !== S.me) cleanup(false);
+    if (pending && pending.me !== S.me) {
+      pending = null;
+      draw();
+    }
+  }, 2000);
+});
+  </script>
 </body>
 </html>
     
